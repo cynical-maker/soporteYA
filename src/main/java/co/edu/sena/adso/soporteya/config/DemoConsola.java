@@ -8,13 +8,14 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import co.edu.sena.adso.soporteya.dto.NuevoTicket;
+import co.edu.sena.adso.soporteya.model.EstadoTicket;
 import co.edu.sena.adso.soporteya.model.Prioridad;
 import co.edu.sena.adso.soporteya.service.NegocioException;
 import co.edu.sena.adso.soporteya.service.TicketService;
 
 // Recorre las reglas de la Unidad 1 en la consola. Solo corre con el perfil «demo»:
 //   ./mvnw spring-boot:run -Dspring-boot.run.profiles=demo
-// Cambia los datos: para repetirla, vuelva a crear la base de datos.
+// Los pasos que ya se ejecutaron se omiten, así que puede repetirse sin recrear la base de datos.
 @Component
 @Profile("demo")
 @Order(2)
@@ -36,9 +37,7 @@ public class DemoConsola implements CommandLineRunner {
                 t.codigo(), t.prioridad(), t.estado(), t.asunto()));
 
         titulo("3. Jorge crea un ticket");
-        var nuevo = servicio.crear(new NuevoTicket("La pantalla parpadea",
-                "El monitor parpadea cada pocos minutos.", Prioridad.MEDIA, 1L), "jorge.herrera@soporteya.co");
-        System.out.println("Creado " + nuevo.codigo() + " con fecha límite " + nuevo.fechaLimite());
+        crearTicketDeJorge();
 
         titulo("4. Reglas de negocio que deben fallar");
         intentar("Jorge repite el asunto", () -> servicio.crear(new NuevoTicket("la pantalla parpadea",
@@ -48,13 +47,7 @@ public class DemoConsola implements CommandLineRunner {
         intentar("Paola cierra un ticket de Ana", () -> servicio.cerrar(2L, "paola.martinez@soporteya.co"));
 
         titulo("5. Ciclo completo del ticket SY-00001");
-        servicio.tomar(1L, "carlos.ruiz@soporteya.co");
-        System.out.println("Carlos lo toma → EN_CURSO");
-        intentar("Mateo intenta tomarlo también", () -> servicio.tomar(1L, "mateo.diaz@soporteya.co"));
-        servicio.resolver(1L, "carlos.ruiz@soporteya.co", "Se cambió la fuente de poder del equipo");
-        System.out.println("Carlos lo resuelve → RESUELTO");
-        servicio.cerrar(1L, "ana.perez@soporteya.co");
-        System.out.println("Ana confirma → CERRADO");
+        cicloTicketUno();
 
         titulo("6. Indicadores del mes por técnico");
         servicio.indicadores(YearMonth.now()).forEach(i -> System.out.printf("%s: %d resueltos, %d%% a tiempo%n",
@@ -64,6 +57,50 @@ public class DemoConsola implements CommandLineRunner {
         var pagina = servicio.misTickets("ana.perez@soporteya.co", 0);
         pagina.forEach(t -> System.out.println(t.codigo() + " · " + t.estado() + " · " + t.asunto()));
         System.out.println("Total: " + pagina.getTotalElements());
+    }
+
+    private void crearTicketDeJorge() {
+        try {
+            var nuevo = servicio.crear(new NuevoTicket("La pantalla parpadea",
+                    "El monitor parpadea cada pocos minutos.", Prioridad.MEDIA, 1L),
+                    "jorge.herrera@soporteya.co");
+            System.out.println("Creado " + nuevo.codigo() + " con fecha límite " + nuevo.fechaLimite());
+        } catch (NegocioException e) {
+            System.out.println("(no se creó: " + e.getMessage() + ")");
+        }
+    }
+
+    // El ciclo avanza solo hasta donde llegó en una ejecución anterior.
+    private void cicloTicketUno() {
+        EstadoTicket estado;
+        try {
+            estado = servicio.detalle(1L, "ana.perez@soporteya.co").estado();
+        } catch (NegocioException e) {
+            System.out.println("(no se pudo consultar el ticket 1: " + e.getMessage() + ")");
+            return;
+        }
+        if (estado == EstadoTicket.ABIERTO) {
+            paso("Carlos lo toma → EN_CURSO", () -> servicio.tomar(1L, "carlos.ruiz@soporteya.co"));
+            intentar("Mateo intenta tomarlo también", () -> servicio.tomar(1L, "mateo.diaz@soporteya.co"));
+        } else {
+            System.out.println("(ya estaba " + estado.getEtiqueta().toLowerCase() + ": se omiten los pasos hechos)");
+        }
+        if (estado == EstadoTicket.ABIERTO || estado == EstadoTicket.EN_CURSO) {
+            paso("Carlos lo resuelve → RESUELTO", () -> servicio.resolver(1L,
+                    "carlos.ruiz@soporteya.co", "Se cambió la fuente de poder del equipo"));
+        }
+        if (estado != EstadoTicket.CERRADO && estado != EstadoTicket.CANCELADO) {
+            paso("Ana confirma → CERRADO", () -> servicio.cerrar(1L, "ana.perez@soporteya.co"));
+        }
+    }
+
+    private void paso(String descripcion, Runnable accion) {
+        try {
+            accion.run();
+            System.out.println(descripcion);
+        } catch (NegocioException e) {
+            System.out.println("(omitido: " + e.getMessage() + ")");
+        }
     }
 
     private void intentar(String caso, Runnable accion) {
